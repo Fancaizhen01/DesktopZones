@@ -50,7 +50,7 @@ partial class Zones{
        foreach(string n in labels){var z=new Zone(windows.Count,n);windows.Add(z);z.Attach();}
        found=Enumerable.Range(0,18).Select(i=>new Entry(0,"Test"+i.ToString("D2"),"X:\\item"+i,5,i==0)).ToList();
        RefreshEntries();
-       var w=windows[0]; w.TestPointer();w.TestHover();
+       var w=windows[0]; w.TestPointer();w.TestHover();w.TestView(windows[1],System.IO.Path.Combine(Prefs.Data,"layout.xml"));
        var f=found[2];
        InsertAt(f,w,0);if(w.Entries()[0].path!=f.path)throw new Exception("move earlier");
        InsertAt(f,w,9);if(w.Entries()[8].path!=f.path)throw new Exception("move later");
@@ -116,4 +116,47 @@ partial class Zone {
     if(FolderColor!="珊瑚粉")throw new Exception("coral style");
     Console.WriteLine("4 themed folders, native fallback, style persistence and cross-zone drag OK");
  }
+}
+partial class Zone {
+    void ClickZoom(){
+        var input=new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left);
+        input.RoutedEvent=Mouse.MouseDownEvent;
+        zoomButton.RaiseEvent(input);
+        Pump(90);
+    }
+    public void TestView(Zone other,string settings){
+        var original=Entries();
+        string name=caption;
+        if(Rename("   ")==null || Rename(other.caption)==null)throw new Exception("invalid name accepted");
+        if(Rename("  资料_A & B  ")!=null || title.Text!="资料_A & B" || Zones.Labels[idx]!=caption)
+            throw new Exception("rename");
+        var saved=System.Xml.Linq.XElement.Load(settings).Elements("zone").First();
+        ApplyCaption(name);
+        RestoreBox(saved);
+        if(caption!="资料_A & B")throw new Exception("restore name");
+        var legacy=new System.Xml.Linq.XElement(saved);
+        legacy.Attribute("name").Remove();
+        RestoreBox(legacy);
+        var sample=Enumerable.Range(0,30).Select(i=>new Entry(0,"文件夹 "+i,"sample"+i,3,true)).ToArray();
+        Fill(sample);UpdateLayout();Pump(100);scroll.ScrollToVerticalOffset(208);Pump(100);
+        double offset=scroll.VerticalOffset,width=Width,height=Height;
+        var initial=Serialize().ToString();
+        ClickZoom();
+        if(!IsFocusedView || width>=Width || height>=Height || scroll.VerticalOffset!=0 || initial!=Serialize().ToString())
+            throw new Exception("zoom or persisted geometry");
+        if(Native.IsWindowVisible(other.handle))throw new Exception("overlapping zones");
+        Console.WriteLine("30 entries: {0:0} x {1:0} => {2:0} x {3:0}, scroll range in focus {4}",width,height,Width,Height,scroll.ScrollableHeight);
+        if(Rename(name)!=null || (int)System.Xml.Linq.XElement.Load(settings).Elements("zone").First().Attribute("w")!=bounds.Width)
+            throw new Exception("rename while zoomed");
+        ClickZoom();
+        if(IsFocusedView || Width!=width || Height!=height || Math.Abs(scroll.VerticalOffset-offset)>1)
+            throw new Exception("scroll restore "+offset+" -> "+scroll.VerticalOffset);
+        Fold(true);ClickZoom();
+        if(FoldedView || !closed || scroll.Visibility!=Visibility.Visible)throw new Exception("folded view");
+        RestoreView();Pump(80);
+        if(!FoldedView || scroll.Visibility!=Visibility.Collapsed)throw new Exception("fold restore");
+        Fold(false);Fill(original);scroll.ScrollToTop();Pump(80);
+        if(!Entries().Select(e=>e.path).SequenceEqual(original.Select(e=>e.path)))throw new Exception("changed paths");
+        Console.WriteLine("Rename, legacy XML, restore name, focus/restore, scroll and fold OK");
+    }
 }

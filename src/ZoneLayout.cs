@@ -64,9 +64,9 @@ partial class Zone {
             styles.Items.Add(option);
         }
         if(Prefs.Current.Color)menu.Items.Add(styles);
-        menu.Items.Add(Menu("恢复此区默认位置和大小",delegate{bounds=DefaultBox();closed=false;ArrangeZone();Zones.Save();}));
+        menu.Items.Add(Menu("恢复此区默认位置和大小",delegate{ResetBox();Zones.Save();}));
         menu.Items.Add(Menu("恢复四区默认位置和大小",Zones.ResetBoxes));
-        header.ToolTip="拖动标题移动 · 单击折叠 · 拖边或角缩放 · 右键调整背景和文件夹图标";
+        header.ToolTip="拖动标题移动 · 单击折叠 · 拖边或角缩放 · 右键改名或调整样式";
         header.Cursor=Cursors.SizeAll;
         arrow.Cursor=Cursors.Hand;
         header.Child.Effect=Ink;
@@ -85,7 +85,14 @@ partial class Zone {
             int edge=Edges(e.GetPosition(this));
             if(edge!=0)Begin(edge,e,null,null);
         };
-        header.MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){Begin(MoveTitle,e,null,null);};
+        header.MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
+            if(IsFocusedView){
+                e.Handled=true;
+                if(arrow.IsMouseOver)Fold(true);
+                return;
+            }
+            Begin(MoveTitle,e,null,null);
+        };
         PreviewMouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){if(active!=null){active.Track(true);e.Handled=true;}};
         PreviewMouseRightButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(active!=null){active.End(false);e.Handled=true;}};
     }
@@ -97,6 +104,7 @@ partial class Zone {
         Fill(Entries());
     }
     int Edges(Point p){
+        if(IsFocusedView)return 0;
         double x=p.X,y=p.Y,w=ActualWidth,h=ActualHeight;
         int side=x<7?West:x>w-6?East:0;
         if(closed)return side;
@@ -181,7 +189,7 @@ partial class Zone {
     void ClearSlot(){ClearMark();Tint();}
     void MarkSlot(Pt pointer){
         ClearMark();insertion=0;
-        if(closed||grid.Children.Count==0)return;
+        if(FoldedView||grid.Children.Count==0)return;
         Point mouse=new Point(pointer.X,pointer.Y);
         var view=scroll.PointFromScreen(mouse);
         if(DateTime.UtcNow>nextPage && view.Y>=0 && view.Y<=scroll.ActualHeight){
@@ -210,7 +218,7 @@ partial class Zone {
     }
     internal int Number {get{return idx;}}
     internal void Reveal(int slot){
-        if(closed){closed=false;ArrangeZone();}
+        if(FoldedView){closed=false;ArrangeZone();}
         UpdateLayout();
         if(slot>=0&&slot<grid.Children.Count)((Border)grid.Children[slot]).BringIntoView();
     }
@@ -236,23 +244,30 @@ partial class Zone {
         int h=Math.Min(area.Height,Math.Max(Px(179),bounds.Height));
         bounds=new Box(Clamp(bounds.X,area.Left,area.Right-w),Clamp(bounds.Y,area.Top,area.Bottom-h),w,h);
         last=bounds;
-        Pt at=bounds.Location;
+        var display=DisplayBox(area);
+        w=display.Width;h=display.Height;
+        UpdateViewButton();
+        Pt at=display.Location;
         Native.ScreenToClient(Zones.host,ref at);
-        scroll.Visibility=closed?Visibility.Collapsed:Visibility.Visible;
-        arrow.Text=closed?"▾":"▴";
-        if(closed)h=Px(52);
+        scroll.Visibility=FoldedView?Visibility.Collapsed:Visibility.Visible;
+        arrow.Text=FoldedView?"▾":"▴";
+        if(FoldedView)h=Px(52);
         Width=w/Scale;Height=h/Scale;
         double tileWidth=TileWidth();
         foreach(FrameworkElement tile in grid.Children)tile.Width=tileWidth;
-        if(!Native.SetWindowPos(handle,IntPtr.Zero,at.X,at.Y,w,h,0x54))throw new Exception("Position failed");
+        int flags=focused!=null && !IsFocusedView?0x94:0x54;
+        if(!Native.SetWindowPos(handle,IntPtr.Zero,at.X,at.Y,w,h,flags))throw new Exception("Position failed");
     }
-    internal void ResetBox(){bounds=DefaultBox();closed=false;ArrangeZone();}
+    internal void ResetBox(){if(IsFocusedView)RestoreView();bounds=DefaultBox();closed=false;ArrangeZone();}
     internal void ShowFirst(){
-        if(closed){closed=false;ArrangeZone();}
+        if(FoldedView){closed=false;ArrangeZone();}
         scroll.ScrollToTop();
     }
     internal void RestoreBox(XElement node){
         if(node==null)return;
+        string savedName=(string)node.Attribute("name");
+        if(!String.IsNullOrWhiteSpace(savedName) && savedName.Length<=24 && !savedName.Any(Char.IsControl))
+            ApplyCaption(savedName.Trim());
         var area=Area;
         int w=(int)node.Attribute("screenW"),h=(int)node.Attribute("screenH");
         if(w<=0||h<=0)return;
@@ -264,7 +279,7 @@ partial class Zone {
     }
     internal XElement Serialize(){
         var a=Area;
-        return new XElement("zone",new XAttribute("id",idx),new XAttribute("x",bounds.X-a.X),new XAttribute("y",bounds.Y-a.Y),
+        return new XElement("zone",new XAttribute("id",idx),new XAttribute("name",caption),new XAttribute("x",bounds.X-a.X),new XAttribute("y",bounds.Y-a.Y),
             new XAttribute("w",bounds.Width),new XAttribute("h",bounds.Height),new XAttribute("screenW",a.Width),new XAttribute("screenH",a.Height),
             new XAttribute("opacity",opacity),new XAttribute("folded",closed),new XAttribute("folderStyle",folderStyle));
     }

@@ -20,8 +20,8 @@ using Forms=System.Windows.Forms;
 using Drawing=System.Drawing;
 
 [assembly:System.Reflection.AssemblyTitle("DesktopZones")]
-[assembly:System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 static class Native {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p,IntPtr after,string cls,string name);
@@ -108,7 +108,7 @@ partial class Zone:UserControl {
     public readonly WrapPanel grid=new WrapPanel();
     public IntPtr handle;
     readonly TextBlock title=new TextBlock(),count=new TextBlock(),arrow=new TextBlock();
-    readonly string caption;
+    string caption;
     readonly int idx;
     readonly Border outer=new Border();
     bool closed;
@@ -126,9 +126,9 @@ partial class Zone:UserControl {
         var head=header;head.Height=50;head.CornerRadius=new CornerRadius(16,16,0,0);head.Padding=new Thickness(19,0,18,0);
         var line=new DockPanel();head.Child=line;
         arrow.Text="▴";arrow.FontSize=16;arrow.VerticalAlignment=VerticalAlignment.Center;
-        count.FontSize=13;count.Foreground=ColorOf("#D0E1F1F4");count.Margin=new Thickness(0,0,16,0);count.VerticalAlignment=VerticalAlignment.Center;
+        count.FontSize=13;count.Foreground=ColorOf("#D0E1F1F4");count.Margin=new Thickness(0,0,8,0);count.VerticalAlignment=VerticalAlignment.Center;
         title.Text=text;title.FontSize=17;title.FontWeight=FontWeights.SemiBold;title.VerticalAlignment=VerticalAlignment.Center;
-        DockPanel.SetDock(arrow,Dock.Right);line.Children.Add(arrow);DockPanel.SetDock(count,Dock.Right);line.Children.Add(count);line.Children.Add(title);
+        DockPanel.SetDock(arrow,Dock.Right);line.Children.Add(arrow);AddViewButton(line);DockPanel.SetDock(count,Dock.Right);line.Children.Add(count);line.Children.Add(title);
         DockPanel.SetDock(head,Dock.Top);stack.Children.Add(head);
         scroll.Margin=new Thickness(9,9,5,10);scroll.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
         scroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;scroll.CanContentScroll=false;scroll.Content=grid;
@@ -147,9 +147,9 @@ partial class Zone:UserControl {
         <Track.IncreaseRepeatButton><RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0'/></Track.IncreaseRepeatButton>
         </Track></Border></ControlTemplate></ScrollBar.Template></ScrollBar></Grid></ControlTemplate>");
         scroll.Template=tpl;
-        PreviewMouseWheel+=delegate(object o,MouseWheelEventArgs e){if(!closed){scroll.ScrollToVerticalOffset(scroll.VerticalOffset-e.Delta/120.0*104);e.Handled=true;}};
+        PreviewMouseWheel+=delegate(object o,MouseWheelEventArgs e){if(!FoldedView){scroll.ScrollToVerticalOffset(scroll.VerticalOffset-e.Delta/120.0*104);e.Handled=true;}};
         var menu=new ContextMenu();
-        menu.Items.Add(Menu("展开或收起此分区",delegate {Fold(!closed);}));
+        ViewMenu(menu);
         Options(menu);
         menu.Items.Add(Menu("配置功能…",Zones.Configure));
         menu.Items.Add(Menu("刷新桌面文件",delegate {Zones.Load(true);}));
@@ -174,6 +174,7 @@ partial class Zone:UserControl {
         ArrangeZone();
     }
     public void Fold(bool value){
+        if(IsFocusedView)RestoreView();
         closed=value;ArrangeZone();Zones.Save();
     }
     static void AnimateHover(Animatable target,DependencyProperty property,double value,int ms,Action finished=null){
@@ -251,7 +252,8 @@ partial class Zone:UserControl {
             var choose=new MenuItem{Header="显示在分区"};
             for(int j=0;j<4;j++){
                 int g=j;
-                var option=Menu(Zones.Labels[g],delegate{Zones.Assign(f,g);});
+                var option=Menu(Zones.Labels[g].Replace("_","__"),delegate{Zones.Assign(f,g);});
+                choose.SubmenuOpened+=delegate{option.Header=Zones.Labels[g].Replace("_","__");};
                 option.IsChecked=g==idx;choose.Items.Add(option);
             }
             choose.Items.Add(new Separator());
@@ -391,7 +393,7 @@ partial class Zones {
             z.UpdateLayout();
             var s=z.scroll;
             int themed=z.grid.Children.OfType<Border>().Count(b=>((Image)((StackPanel)b.Child).Children[0]).Source is DrawingImage);
-            lines.Add(z.Title+" | items="+z.grid.Children.Count+" | scroll="+s.VerticalOffset+"/"+s.ScrollableHeight+" | width="+s.ViewportWidth+" | viewport="+s.ViewportHeight+" | visible="+Native.IsWindowVisible(z.handle)+" | parent="+Native.GetParent(z.handle)+" | handle="+z.handle+" | themed="+themed+" | color="+z.FolderColor);
+            lines.Add(z.Title+" | items="+z.grid.Children.Count+" | scroll="+s.VerticalOffset+"/"+s.ScrollableHeight+" | width="+s.ViewportWidth+" | viewport="+s.ViewportHeight+" | visible="+Native.IsWindowVisible(z.handle)+" | parent="+Native.GetParent(z.handle)+" | handle="+z.handle+" | themed="+themed+" | color="+z.FolderColor+" | focus="+z.IsFocusedView);
         }
         File.WriteAllLines(Path.Combine(dir,"state.txt"),lines);
     }
