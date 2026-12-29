@@ -20,8 +20,8 @@ using Forms=System.Windows.Forms;
 using Drawing=System.Drawing;
 
 [assembly:System.Reflection.AssemblyTitle("DesktopZones")]
-[assembly:System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 static class Native {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p,IntPtr after,string cls,string name);
@@ -149,6 +149,12 @@ partial class Zone:UserControl {
         scroll.Template=tpl;
         PreviewMouseWheel+=delegate(object o,MouseWheelEventArgs e){if(!FoldedView){scroll.ScrollToVerticalOffset(scroll.VerticalOffset-e.Delta/120.0*104);e.Handled=true;}};
         var menu=new ContextMenu();
+        AddNewMenu(menu,true);
+        var blank=new ContextMenu();
+        AddNewMenu(blank,true);
+        blank.Items.Add(Menu("刷新桌面文件",delegate{Zones.Load(true);}));
+        outer.ContextMenu=blank;
+        grid.Background=Brushes.Transparent;scroll.Background=Brushes.Transparent;
         ViewMenu(menu);
         Options(menu);
         menu.Items.Add(Menu("配置功能…",Zones.Configure));
@@ -240,7 +246,7 @@ partial class Zone:UserControl {
             };
             grid.Children.Add(tile);
         }
-        count.Text=grid.Children.Count.ToString();
+        PlaceSpaces();UpdateCount();
         scroll.ScrollToVerticalOffset(old);
     }
     void BuildMenu(ContextMenu m,Entry f){
@@ -249,6 +255,7 @@ partial class Zone:UserControl {
                 m.Items.Add(Menu("打开文件所在位置",delegate{Process.Start("explorer.exe","/select,\""+f.path+"\"");}));
                 m.Items.Add(Menu("复制原路径",delegate{try{Clipboard.SetText(f.path);}catch{}}));
             }
+            AddNewMenu(m,false);
             var choose=new MenuItem{Header="显示在分区"};
             for(int j=0;j<4;j++){
                 int g=j;
@@ -365,7 +372,7 @@ partial class Zones {
                 }catch(IOException){}catch(UnauthorizedAccessException){}
             }
         }
-        found=all;RefreshEntries();
+        RouteEntries(all);
         if(cache.Count>all.Count+60)cache.Clear();
     }
     static void Watch(string folder) {
@@ -392,8 +399,8 @@ partial class Zones {
         foreach(var z in windows){
             z.UpdateLayout();
             var s=z.scroll;
-            int themed=z.grid.Children.OfType<Border>().Count(b=>((Image)((StackPanel)b.Child).Children[0]).Source is DrawingImage);
-            lines.Add(z.Title+" | items="+z.grid.Children.Count+" | scroll="+s.VerticalOffset+"/"+s.ScrollableHeight+" | width="+s.ViewportWidth+" | viewport="+s.ViewportHeight+" | visible="+Native.IsWindowVisible(z.handle)+" | parent="+Native.GetParent(z.handle)+" | handle="+z.handle+" | themed="+themed+" | color="+z.FolderColor+" | focus="+z.IsFocusedView);
+            int themed=z.grid.Children.OfType<Border>().Count(b=>b.Tag is Entry && ((Image)((StackPanel)b.Child).Children[0]).Source is DrawingImage);
+            lines.Add(z.Title+" | items="+z.Entries().Count+" | scroll="+s.VerticalOffset+"/"+s.ScrollableHeight+" | width="+s.ViewportWidth+" | viewport="+s.ViewportHeight+" | visible="+Native.IsWindowVisible(z.handle)+" | parent="+Native.GetParent(z.handle)+" | handle="+z.handle+" | themed="+themed+" | color="+z.FolderColor+" | focus="+z.IsFocusedView+" | inbox="+(Inbox==z.Number)+" | gaps="+Spaces[z.Number].Count);
         }
         File.WriteAllLines(Path.Combine(dir,"state.txt"),lines);
     }
@@ -416,7 +423,7 @@ partial class Zones {
             StartIcons();
         }
         if(prefs.Panels || prefs.Search){
-            Load(true);Watch(desk);Watch(common);
+            Watch(desk);Watch(common);Load(true);
         }
         if(prefs.Search)AddSearch();
         var menu=new Forms.ContextMenuStrip();

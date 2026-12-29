@@ -8,7 +8,7 @@ if not exist "%FX%\csc.exe" (
   exit /b 1
 )
 if not exist bin mkdir bin
-set SOURCES=src\DesktopZones.cs src\DesktopSearch.cs src\ZoneLayout.cs src\ZoneView.cs src\ZoneRecycle.cs src\Preferences.cs src\SettingsView.cs
+set SOURCES=src\DesktopZones.cs src\DesktopSearch.cs src\ZoneLayout.cs src\ZoneView.cs src\ZoneDrag.cs src\ZoneFiles.cs src\ZoneRecycle.cs src\Preferences.cs src\SettingsView.cs
 set OPT=/nologo /codepage:65001 /optimize+ /platform:x64 /win32manifest:src\DesktopZones.manifest
 set REF=/lib:"%FX%\WPF" /reference:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Xml.Linq.dll,Microsoft.CSharp.dll,System.Data.dll
 "%FX%\csc.exe" %OPT% %REF% /target:winexe /out:bin\DesktopZones.exe %SOURCES%

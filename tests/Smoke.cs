@@ -59,7 +59,7 @@ partial class Zones{
        if(w.Entries().Last().path!=f.path)throw new Exception("restart restore");
        InsertAt(f,windows[2],0);
        if(w.Entries().Count!=17||windows[2].Entries().Single().path!=f.path)throw new Exception("cross group");
-       w.CheckFolders(windows[1]); Console.WriteLine("Reorder earlier/later/last, save-reload and cross-group OK");
+       w.CheckFolders(windows[1]); CheckInbox(); Console.WriteLine("Reorder earlier/later/last, save-reload and cross-group OK");
     }
  }
 }
@@ -158,5 +158,87 @@ partial class Zone {
         Fold(false);Fill(original);scroll.ScrollToTop();Pump(80);
         if(!Entries().Select(e=>e.path).SequenceEqual(original.Select(e=>e.path)))throw new Exception("changed paths");
         Console.WriteLine("Rename, legacy XML, restore name, focus/restore, scroll and fold OK");
+    }
+}
+partial class Zone {
+    internal void CheckBlank(int cell){
+        UpdateLayout();Pump(50);
+        int cols=(int)Math.Floor(grid.ActualWidth/TileWidth());
+        var pt=grid.PointToScreen(new Point((cell%cols+.5)*TileWidth(),(cell/cols+.5)*104));
+        MarkSlot(new System.Drawing.Point((int)pt.X,(int)pt.Y));
+        if(emptySlot!=cell)throw new Exception("wrong drop cell: "+emptySlot+" expected "+cell+" cols "+cols);
+        ClearSlot();
+        if(!outer.ContextMenu.Items.OfType<MenuItem>().Any(m=>m.Header.ToString()=="新建") ||
+           !header.ContextMenu.Items.OfType<MenuItem>().Any(m=>m.Header.ToString()=="新建"))throw new Exception("new menu missing");
+    }
+}
+partial class Zones {
+    [System.Runtime.InteropServices.DllImport("shell32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern uint DragQueryFile(IntPtr handle,uint file,System.Text.StringBuilder text,uint chars);
+    [System.Runtime.InteropServices.DllImport("ole32.dll")]
+    static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM data);
+    static void TestDropTarget(string file){
+        var transfer=Zone.Transfer(new Entry(0,"sample",file));
+        var target=(System.Runtime.InteropServices.ComTypes.IDataObject)transfer;
+        var fmt=new System.Runtime.InteropServices.ComTypes.FORMATETC{
+            cfFormat=15,dwAspect=System.Runtime.InteropServices.ComTypes.DVASPECT.DVASPECT_CONTENT,
+            tymed=System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL,lindex=-1};
+        System.Runtime.InteropServices.ComTypes.STGMEDIUM medium;
+        target.GetData(ref fmt,out medium);
+        try{
+            var path=new System.Text.StringBuilder(512);
+            DragQueryFile(medium.unionmember,0,path,512);
+            if(path.ToString()!=file || !File.Exists(file))throw new Exception("native FileDrop mismatch");
+        }finally{ReleaseStgMedium(ref medium);}
+        if(Zone.Transfer(new Entry(0,"shell","shell:RecycleBinFolder"))!=null)throw new Exception("virtual entry exported");
+    }
+    static void CheckInbox(){
+        string sandbox=Path.Combine(dir,"sandbox-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(sandbox);
+        string txt=DesktopCreator.Create(sandbox,"演示",".txt");
+        File.WriteAllText(txt,"original");
+        foreach(var invalid in new[]{"演示","..\\escape","CON","test:stream",Path.Combine(sandbox,"nested"),"desktop.ini"}){
+            bool refused=false;
+            try{DesktopCreator.Create(sandbox,invalid,invalid=="desktop.ini"?"*":".txt");}catch(IOException){refused=true;}
+            if(!refused)throw new Exception("invalid or duplicate name accepted");
+        }
+        TestDropTarget(txt);
+        if(File.ReadAllText(txt)!="original")throw new Exception("overwritten");
+        if(!Directory.Exists(DesktopCreator.Create(sandbox,"资料","")))throw new Exception("folder");
+        foreach(var ext in new[]{".docx",".xlsx",".pptx",".md",".csv","*"}){
+            string file=DesktopCreator.Create(sandbox,ext=="*"?"test.py":"test",ext);
+            if(!File.Exists(file))throw new Exception("missing file "+ext);
+            if(ext==".xlsx"||ext==".docx"||ext==".pptx"){
+                using(var package=System.IO.Packaging.Package.Open(file,FileMode.Open,FileAccess.Read)){
+                    if(!package.GetRelationships().Any())throw new Exception("missing document "+ext);
+                }
+            }
+        }
+        Console.WriteLine("Create, non-overwrite, native CF_HDROP receiver OK");
+        placed.Clear();known=null;Inbox=2;foreach(var gaps in Spaces)gaps.Clear();
+        var initial=Enumerable.Range(0,3).Select(i=>new Entry(0,"test"+i,Path.Combine(desk,"test"+i+".txt"))).ToList();
+        RouteEntries(initial);
+        if(windows[0].Entries().Count!=3)throw new Exception("old items reclassified");
+        var folder=windows[0];
+        folder.CheckBlank(5);
+        MoveToSpace(initial[0],folder,folder,5);
+        if(folder.Cells().Count!=6 || folder.Cells()[0]!=null || folder.Cells()[5].path!=initial[0].path)throw new Exception("blank position");
+        ReadLayout();RefreshEntries();
+        if(folder.Cells()[5].path!=initial[0].path || folder.Entries().Count!=3)throw new Exception("slot not persisted");
+        windows[1].CheckBlank(4);
+        MoveToSpace(initial[0],folder,windows[1],4);
+        if(windows[1].Cells()[4].path!=initial[0].path||folder.Entries().Count!=2)throw new Exception("cross blank");
+        Pack(1);if(windows[1].Cells().Count!=1)throw new Exception("pack");
+        var added=new Entry(1,"report",Path.Combine(desk,"test-incoming.pdf"));
+        initial.Add(added);RouteEntries(initial);
+        if(windows[2].Entries().First().path!=added.path)throw new Exception("wrong inbox");
+        ChangeInbox(0);ReadLayout();
+        var next=new Entry(3,"new",Path.Combine(desk,"test-new.lnk"));
+        initial.Add(next);RouteEntries(initial);
+        if(windows[0].Entries().First().path!=next.path || windows[2].Entries().First().path!=added.path)throw new Exception("changed inbox");
+        var own=new Entry(0,"create",Path.Combine(desk,"test-here.md"));
+        initial.Add(own);explicitTargets[own.path]=3;RouteEntries(initial);ReadLayout();RouteEntries(initial);
+        if(windows[3].Entries().First().path!=own.path)throw new Exception("direct creation override");
+        if(windows.Sum(w=>w.Entries().Count)!=initial.Count)throw new Exception("missing/duplicate items");
+        Console.WriteLine("Baseline, blank-cell pointer, cross-zone, pack, startup routing, inbox change and local override OK");
     }
 }

@@ -94,7 +94,7 @@ partial class Zone {
             Begin(MoveTitle,e,null,null);
         };
         PreviewMouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){if(active!=null){active.Track(true);e.Handled=true;}};
-        PreviewMouseRightButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(active!=null){active.End(false);e.Handled=true;}};
+        PreviewMouseRightButtonDown+=delegate(object sender,MouseButtonEventArgs e){if(active!=null && !active.systemDrag){active.End(false);e.Handled=true;}};
     }
     void SetFolderStyle(int index){
         if(folderStyle==index)return;
@@ -122,7 +122,7 @@ partial class Zone {
         tracker.Start();
     }
     void Track(bool release){
-        if(active!=this)return;
+        if(active!=this || systemDrag)return;
         if(GetAsyncKeyState(27)<0 || GetAsyncKeyState(2)<0){End(false);return;}
         Pt now=Forms.Cursor.Position;
         int dx=now.X-origin.X,dy=now.Y-origin.Y;
@@ -135,14 +135,11 @@ partial class Zone {
         }
         if(moved){
             if(mode==MoveIcon){
-                Zone next=Zones.At(WindowFromPoint(now));
-                if(next!=target){
-                    if(target!=null)target.ClearSlot();
-                    target=next;
-                    if(target!=null){target.Tint(true);if(target==this)title.Text="调整顺序";}
+                IntPtr hit=WindowFromPoint(now);
+                if(UpdateDestination(now,hit)==null && !DesktopAt(hit) && !release && GetAsyncKeyState(1)<0){
+                    var transfer=Transfer(item);
+                    if(transfer!=null){ExportDrag(transfer);return;}
                 }
-                if(target!=null)target.MarkSlot(now);
-                Cursor=target==null?Cursors.No:Cursors.Hand;
             }else{
                 var a=Area;
                 int x=startBox.Left,y=startBox.Top,r=startBox.Right,b=startBox.Bottom;
@@ -165,14 +162,16 @@ partial class Zone {
         if(Mouse.Captured==this)Mouse.Capture(null);
         if(source!=null){source.Opacity=1;ToolTipService.SetIsEnabled(source,true);}
         ForceCursor=false;ClearValue(CursorProperty);
-        int slot=target==null?-1:target.insertion;
+        int blank=target==null?-1:target.emptySlot;
+        int slot=target==null?-1:target.OccupiedBefore(target.insertion);
         if(target!=null)target.ClearSlot();
         title.Text=caption;
         Zone drop=target;target=null;
         Entry file=item;item=null;source=null;
         if(!accept){bounds=startBox;ArrangeZone();return;}
         if(mode==MoveIcon){
-            if(moved && drop!=null)Zones.InsertAt(file,drop,slot);
+            if(moved && drop!=null && blank>=0)Zones.MoveToSpace(file,this,drop,blank);
+            else if(moved && drop!=null)Zones.InsertAt(file,drop,slot);
             else if(!moved && secondClick)Zones.Open(file.path);
         }else if(moved)Zones.Save();
         else if(mode==MoveTitle)Fold(!closed);
@@ -181,15 +180,16 @@ partial class Zone {
     Border mark;
     DateTime nextPage;
     public List<Entry> Entries(){
-        return grid.Children.Cast<Border>().Select(t=>(Entry)t.Tag).ToList();
+        return grid.Children.Cast<Border>().Select(t=>t.Tag).OfType<Entry>().ToList();
     }
     void ClearMark(){
+        ClearBlank();
         if(mark!=null){mark.BorderThickness=new Thickness(0);mark.BorderBrush=null;mark=null;}
     }
-    void ClearSlot(){ClearMark();Tint();}
+    void ClearSlot(){ClearMark();lastDropRow=0;grid.MinHeight=0;Tint();}
     void MarkSlot(Pt pointer){
         ClearMark();insertion=0;
-        if(FoldedView||grid.Children.Count==0)return;
+        if(FoldedView)return;
         Point mouse=new Point(pointer.X,pointer.Y);
         var view=scroll.PointFromScreen(mouse);
         if(DateTime.UtcNow>nextPage && view.Y>=0 && view.Y<=scroll.ActualHeight){
@@ -200,6 +200,7 @@ partial class Zone {
             }
         }
         var pos=grid.PointFromScreen(mouse);
+        if(MarkBlank(pos,view)||grid.Children.Count==0)return;
         int originIndex=active==this && source!=null?grid.Children.IndexOf(source):-1;
         bool after=false;
         for(int i=0;i<grid.Children.Count;i++){
@@ -310,7 +311,7 @@ partial class Zones {
                     foreach(string key in new[]{"id","screenW","screenH","x","y","w","h","opacity"})Int32.Parse(n.Attribute(key).Value);
                     Boolean.Parse(n.Attribute("folded").Value);
                 }
-                layout=doc;placed.AddRange(entries);return;
+                ReadRouting(doc);layout=doc;placed.Clear();placed.AddRange(entries);return;
             }catch(Exception){continue;}
         }
     }
@@ -318,6 +319,7 @@ partial class Zones {
         try{
             var doc=new XElement("desktop",windows.Select(z=>z.Serialize()),
                 placed.Select(p=>new XElement("assign",new XAttribute("path",p.Key),new XAttribute("group",p.Value))));
+            SaveRouting(doc);
             string temp=layoutFile+".pending";
             doc.Save(temp);
             if(File.Exists(layoutFile))File.Replace(temp,layoutFile,layoutFile+".bak");
@@ -351,7 +353,7 @@ partial class Zones {
         placed.RemoveAll(p=>keys.Contains(p.Key));
         placed.InsertRange(0,items.Select(t=>new KeyValuePair<string,int>(t.path,destination.Number)));
         if(!Save()){placed.Clear();placed.AddRange(snapshot);return;}
-        RefreshEntries();destination.Reveal(slot);
+        RefreshEntries();destination.Reveal(destination.Cells().FindIndex(e=>e!=null && String.Equals(f.path,e.path,StringComparison.OrdinalIgnoreCase)));
         Save();
     }
     static void RefreshEntries(){
